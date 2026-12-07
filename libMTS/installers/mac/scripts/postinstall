@@ -1,0 +1,11 @@
+#!/bin/bash
+set -e
+
+DEST="/Library/Application Support/MTS-ESP/MTS-ESP.conf"
+
+if [ ! -f "$DEST" ]; then
+    SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+    cp "$SCRIPT_DIR/MTS-ESP.conf" "$DEST"
+fi
+
+exit 0

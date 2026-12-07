@@ -1,0 +1,12 @@
+rem Copy this file to sign-config.bat (gitignored, not committed) and fill in the values for
+rem this build machine. build.bat loads sign-config.bat automatically when signing is enabled.
+
+rem Full path to signtool.exe
+set "SIGNTOOL=C:\Program Files (x86)\Windows Kits\10\App Certification Kit\signtool.exe"
+
+rem SHA1 thumbprint of the code-signing certificate to use (no spaces)
+set "CERT_THUMBPRINT=REPLACE_WITH_YOUR_CERT_THUMBPRINT"
+
+rem Extra "signtool sign" arguments for this machine (timestamp server, hash algorithms, etc.)
+rem /sha1 %CERT_THUMBPRINT% and the file to sign are appended automatically - don't include them here
+set "SIGN_EXTRA_ARGS=/tr http://timestamp.sectigo.com /td sha256 /fd sha256"

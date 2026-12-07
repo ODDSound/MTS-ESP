@@ -1,5 +1,19 @@
 # libMTS Changelog
 
+## [2.00b1] - 2026-12-02
+
+- Added automatic crash detection for clearing stale state in shared memory when using IPC
+- Added error reporting for source registration
+- Added installer scripts for Win, macOS and Linux
+- Added Linux x86 support
+- Added source code and CMake build presets (see BUILD.md)
+- Added support for up to 16 simultaneous source plug-ins
+- Added "tuning flags" data field which may help a client optimise its implementation
+- Added Windows arm64 support
+- Changed name of "master" to "source"
+- Changed pre-built libraries and installers now deployed through GitHub releases
+- Removed macOS i386 support
+
 ## [1.03] - 2025-09-04
 
 - Changed map start key, map size and ref key default values to -1, to indicate they have not been supplied by a master

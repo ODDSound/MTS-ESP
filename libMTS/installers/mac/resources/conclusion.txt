@@ -1,0 +1,3 @@
+The MTS-ESP library has been installed.
+
+Please restart any DAW or plug-in host that is currently open.

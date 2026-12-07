@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>MTS-ESP Library</title>
+
+    <license file="LICENSE" mime-type="text/plain"/>
+    <conclusion file="conclusion.txt" mime-type="text/plain"/>
+
+    <!-- installs to a protected system location, so require admin authentication and disallow
+         a user-home-only install -->
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+
+    <volume-check script="true">
+        <allowed-os-versions>
+            <os-version min="10.15"/>
+        </allowed-os-versions>
+    </volume-check>
+
+    <choices-outline>
+        <line choice="com.oddsound.mtsesp.libmts.choice"/>
+    </choices-outline>
+
+    <choice id="com.oddsound.mtsesp.libmts.choice"
+            title="MTS-ESP Library"
+            description="Installs the MTS-ESP dynamic library used by MTS-ESP source and client plug-ins."
+            enabled="false"
+            selected="true"
+            visible="true">
+        <pkg-ref id="com.oddsound.mtsesp.libmts"/>
+    </choice>
+
+    <!-- version is intentionally omitted here so it's read from the referenced component
+         package itself, rather than needing to be kept in sync with version.h -->
+    <pkg-ref id="com.oddsound.mtsesp.libmts">MtsEspLibraryComponent.pkg</pkg-ref>
+</installer-gui-script>

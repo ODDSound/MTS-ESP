@@ -1,0 +1,77 @@
+{
+    "version": 3,
+    "cmakeMinimumRequired": { "major": 3, "minor": 21, "patch": 0 },
+    "configurePresets": [
+        {
+            "name": "base",
+            "hidden": true,
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+        },
+
+        {
+            "name": "macos",
+            "inherits": "base",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
+            "cacheVariables": { "CMAKE_OSX_ARCHITECTURES": "x86_64;arm64" }
+        },
+
+        {
+            "name": "linux-x64",
+            "inherits": "base",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+            "toolchainFile": "${sourceDir}/cmake/toolchains/linux-x64.cmake"
+        },
+        {
+            "name": "linux-x86",
+            "inherits": "base",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+            "toolchainFile": "${sourceDir}/cmake/toolchains/linux-x86.cmake"
+        },
+        {
+            "name": "linux-arm64",
+            "inherits": "base",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+            "toolchainFile": "${sourceDir}/cmake/toolchains/linux-arm64.cmake"
+        },
+        {
+            "name": "linux-armhf",
+            "inherits": "base",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+            "toolchainFile": "${sourceDir}/cmake/toolchains/linux-armhf.cmake"
+        },
+
+        {
+            "name": "windows-x64",
+            "inherits": "base",
+            "generator": "Visual Studio 17 2022",
+            "architecture": "x64",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+        },
+        {
+            "name": "windows-x86",
+            "inherits": "base",
+            "generator": "Visual Studio 17 2022",
+            "architecture": "Win32",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+        },
+        {
+            "name": "windows-arm64",
+            "inherits": "base",
+            "generator": "Visual Studio 17 2022",
+            "architecture": "ARM64",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+        }
+    ],
+    "buildPresets": [
+        { "name": "base", "hidden": true, "configuration": "Release" },
+        { "name": "macos", "configurePreset": "macos", "inherits": "base" },
+        { "name": "linux-x64", "configurePreset": "linux-x64", "inherits": "base" },
+        { "name": "linux-x86", "configurePreset": "linux-x86", "inherits": "base" },
+        { "name": "linux-arm64", "configurePreset": "linux-arm64", "inherits": "base" },
+        { "name": "linux-armhf", "configurePreset": "linux-armhf", "inherits": "base" },
+        { "name": "windows-x64", "configurePreset": "windows-x64", "inherits": "base" },
+        { "name": "windows-x86", "configurePreset": "windows-x86", "inherits": "base" },
+        { "name": "windows-arm64", "configurePreset": "windows-arm64", "inherits": "base" }
+    ]
+}
