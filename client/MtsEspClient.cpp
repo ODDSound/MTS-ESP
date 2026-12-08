@@ -435,10 +435,13 @@ struct MTSClient
         // state) or if the installed library doesn't support multiple sources.
         if (newSourceId < 0 || newSourceId >= kMtsEspMaxSources || !global.HasSourceWithId)
             newSourceId = -1;
-        if (newSourceId == boundSourceId())
-            return;
         int count = (newSourceId >= 0 && global.GetSourceDeregistrationCount) ? global.GetSourceDeregistrationCount(newSourceId) : 0;
-        atomicStore(&binding, packBinding(newSourceId, count));
+        // Compares the count too, as the source bound to may have de-registered and registered
+        // again since, without this client having noticed. Keeping that binding would revert it.
+        const uint32_t newBinding = packBinding(newSourceId, count);
+        if (newBinding == atomicLoad(&binding))
+            return;
+        atomicStore(&binding, newBinding);
     }
 
     // Reverts to following the default source if the bound source has deregistered since binding.
