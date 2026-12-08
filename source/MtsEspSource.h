@@ -117,11 +117,27 @@ extern "C"
      https://github.com/ODDSound/MTS-ESP/releases/latest.
 
 
-     4. SET SOURCE NAME
+     4. SOURCE NAME AND CONNECTED CLIENTS
 
      Once registered, set a unique name for this source so that it can be identified by the user in
      a client-side source-picker. Defaults to "Source <id+1>" and can be changed at any time after
      registering.
+
+     A source can show a count of clients following it along with the names of any that supply one
+     with:
+
+        char names[64][kMtsEspClientNameSize];
+        int numUnnamed = 0;
+        int numNamed = MTS_GetClientNames(names, 64, &numUnnamed, sourceId);
+
+     The first numNamed names are filled in, up to the 64 passed. numUnnamed is the number of other
+     clients following this source, which haven't supplied a name or were built with an older
+     version of this API. Several instances of the same plug-in may share a name, so consider
+     grouping them.
+
+     NOTE: MTS_GetClientNames must not be called from the process thread as it may lock or make
+     system calls. It shouldn't be polled either. Instead poll MTS_GetClientChangeCount and only
+     call MTS_GetClientNames again when the value it returns changes.
 
 
      5. SET NOTE FREQUENCIES
@@ -579,6 +595,17 @@ extern "C"
 
     // Returns the number of connected clients.
     extern int MTS_GetNumClients();
+
+    // Lists the clients following a source. The names of up to maxNames named clients are copied to
+    // names, and the number of named clients is returned, which may be more than maxNames.
+    // *numUnnamed is set to the number of other clients following the source. NOTE: this function
+    // must not be called in the process thread as it may lock or make system calls. See section 4
+    // above for usage.
+    extern int MTS_GetClientNames(char names[][kMtsEspClientNameSize], int maxNames, int *numUnnamed, int sourceId);
+
+    // Returns a value which changes whenever the clients MTS_GetClientNames would list for any
+    // source may have changed. Doesn't lock or make system calls, so it can be polled.
+    extern int MTS_GetClientChangeCount();
 
     //----------------------------------------------------------------------------------------------
 

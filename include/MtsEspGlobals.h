@@ -28,6 +28,11 @@ static const int kMtsEspNoId = -1000;
 // Size of string buffer that should be passed to MTS_GetErrorMessage in the source API.
 static const unsigned int kMtsEspErrorMessageBufferSize = 512;
 
+// Size of a client name, including the terminating null byte. A longer name given to
+// MTS_SetClientName in the client API is truncated. MTS_GetClientNames in the source API fills
+// buffers of this size.
+static const int kMtsEspClientNameSize = 128;
+
 // Number of int32_t values expected by MTS_SetNoteFilter in the source API. Note filter is stored
 // as a 16 x 4 array of 32-bit bitfields, one 4-int row per MIDI channel, 128 notes per row
 // (bit (midinote & 31) of int (midinote >> 5)).

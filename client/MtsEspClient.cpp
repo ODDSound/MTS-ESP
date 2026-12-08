@@ -128,6 +128,9 @@ typedef bool (*mts_bool__schar_int)(signed char, int);
 typedef double (*mts_double__int)(int);
 typedef signed char (*mts_schar__int)(int);
 typedef int (*mts_int__int)(int);
+typedef void (*mts_void__int)(int);
+typedef void (*mts_void__int_pConstChar)(int, const char *);
+typedef void (*mts_void__int_int_int)(int, int, int);
 
 struct MtsEspClientGlobal
 {
@@ -137,6 +140,10 @@ struct MtsEspClientGlobal
     , HasMaster(0)
     , RegisterClient(0)
     , DeregisterClient(0)
+    , RegisterClientEntry(0)
+    , DeregisterClientEntry(0)
+    , SetClientName(0)
+    , SetClientSourceId(0)
     , HasSourceWithId(0)
     , GetNumRegisteredSources(0)
     , GetRegisteredSourceIds(0)
@@ -196,6 +203,10 @@ struct MtsEspClientGlobal
 
     mts_void__void RegisterClient;
     mts_void__void DeregisterClient;
+    mts_int__void RegisterClientEntry;
+    mts_void__int DeregisterClientEntry;
+    mts_void__int_pConstChar SetClientName;
+    mts_void__int_int_int SetClientSourceId;
 
     mts_bool__int HasSourceWithId;
     mts_int__void GetNumRegisteredSources;
@@ -298,6 +309,10 @@ struct MtsEspClientGlobal
         
         RegisterClient                      = (mts_void__void)              symbol("MTS_RegisterClient");
         DeregisterClient                    = (mts_void__void)              symbol("MTS_DeregisterClient");
+        RegisterClientEntry                 = (mts_int__void)               symbol("MTS_RegisterClientEntry");
+        DeregisterClientEntry               = (mts_void__int)               symbol("MTS_DeregisterClientEntry");
+        SetClientName                       = (mts_void__int_pConstChar)    symbol("MTS_SetClientName");
+        SetClientSourceId                   = (mts_void__int_int_int)       symbol("MTS_SetClientSourceId");
         
         HasSourceWithId                     = (mts_bool__int)               symbol("MTS_HasSourceWithId");
         GetNumRegisteredSources             = (mts_int__void)               symbol("MTS_GetNumRegisteredSources");
@@ -366,6 +381,7 @@ struct MTSClient
 
     MTSClient()
     : binding(packBinding(-1, 0))
+    , entry(-1)
     , tuningName("12-TET")
     , periodRatioLocal(2.0)
     , periodSemitones(12.0)
@@ -406,14 +422,25 @@ struct MTSClient
             }
         }
 
-        if (global.RegisterClient)
+        // An entry lets a source list this client. Libraries without them just count it.
+        if (global.RegisterClientEntry)
+            entry = global.RegisterClientEntry();
+        else if (global.RegisterClient)
             global.RegisterClient();
     }
 
     ~MTSClient()
     {
-        if (global.DeregisterClient)
+        if (global.DeregisterClientEntry)
+            global.DeregisterClientEntry(entry);
+        else if (global.DeregisterClient)
             global.DeregisterClient();
+    }
+
+    inline void setName(const char *name)
+    {
+        if (name && entry >= 0 && global.SetClientName)
+            global.SetClientName(entry, name);
     }
 
     // The bound source id (-1 = following the default source) and the slot's deregistration count
@@ -442,6 +469,10 @@ struct MTSClient
         if (newBinding == atomicLoad(&binding))
             return;
         atomicStore(&binding, newBinding);
+        // Lets a source list this client. Reverting to the default below isn't reported, as the
+        // library sees the de-registration itself.
+        if (entry >= 0 && global.SetClientSourceId)
+            global.SetClientSourceId(entry, newSourceId, count);
     }
 
     // Reverts to following the default source if the bound source has deregistered since binding.
@@ -1343,6 +1374,7 @@ struct MTSClient
     };
 
     uint32_t binding; // see packBinding(), only accessed through the atomic functions above
+    int entry; // handle for this client's entry in the library, which lets a source list it, or -1 if it has none
 
     double localFreqs[128];
     Tuning localTunings[128];
@@ -1414,6 +1446,7 @@ signed char MTS_GetMapStartKey(MTSClient *c)                                    
 signed char MTS_GetRefKey(MTSClient *c)                                                 { return c ? c->getRefKey() : static_cast<signed char>(69); }
 int MTS_GetSourceFlags(MTSClient *c)                                                    { return c ? c->getSourceFlags() : MTS_ESP_FLAGS_VALID | MTS_ESP_FLAGS_IS_PERIODIC | MTS_ESP_FLAGS_IS_MONOTONIC; }
 
+void MTS_SetClientName(MTSClient *c, const char *name)                                  { if (c) c->setName(name); }
 void MTS_SetSourceId(MTSClient *c, int sourceId)                                        { if (c) c->setSourceId(sourceId); }
 int MTS_GetSourceId(MTSClient *c)                                                       { return c ? c->getSourceId() : -1; }
 int MTS_GetNumRegisteredSources()                                                       { return global.GetNumRegisteredSources ? global.GetNumRegisteredSources() : 0; }

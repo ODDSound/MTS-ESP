@@ -1,5 +1,9 @@
 # libMTS Changelog
 
+## [Unreleased]
+
+- Added client names, and listing the clients following each source
+
 ## [2.00b1] - 2026-12-02
 
 - Added automatic crash detection for clearing stale state in shared memory when using IPC

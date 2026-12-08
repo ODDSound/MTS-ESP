@@ -92,6 +92,7 @@ typedef void (*mts_esp_proc)(void);
 typedef int (*mts_int__void)(void);
 typedef int (*mts_int__bool)(bool);
 typedef void (*mts_void__int_pConstInt_pInt)(int, const int *, int *);
+typedef int (*mts_int__int_pChar_int_pInt)(int, char *, int, int *);
 typedef void (*mts_void__int)(int);
 typedef bool (*mts_bool__void)(void);
 typedef void (*mts_void__void)(void);
@@ -137,6 +138,8 @@ struct MtsEspSourceGlobal
     , GetNumRegisteredSources(0)
     , SetSourceName(0)
     , GetNumClients(0)
+    , GetClientNames(0)
+    , GetClientChangeCount(0)
     , SetNoteTuningsWithId(0)
     , SetNoteTuningWithId(0)
     , SetScaleNameWithId(0)
@@ -193,6 +196,8 @@ struct MtsEspSourceGlobal
     mts_int__void GetNumRegisteredSources;
     mts_void__pConstChar_int SetSourceName;
     mts_int__void GetNumClients;
+    mts_int__int_pChar_int_pInt GetClientNames;
+    mts_int__void GetClientChangeCount;
 
     mts_void__pConstDouble_int SetNoteTuningsWithId;
     mts_void__double_char_int SetNoteTuningWithId;
@@ -303,6 +308,8 @@ struct MtsEspSourceGlobal
         GetNumRegisteredSources            = (mts_int__void)                    symbol("MTS_GetNumRegisteredSources");
         SetSourceName                      = (mts_void__pConstChar_int)         symbol("MTS_SetSourceName");
         GetNumClients                      = (mts_int__void)                    symbol("MTS_GetNumClients");
+        GetClientNames                     = (mts_int__int_pChar_int_pInt)      symbol("MTS_GetClientNames");
+        GetClientChangeCount               = (mts_int__void)                    symbol("MTS_GetClientChangeCount");
 
         SetNoteTuningsWithId               = (mts_void__pConstDouble_int)       symbol("MTS_SetNoteTuningsWithId");
         SetNoteTuningWithId                = (mts_void__double_char_int)        symbol("MTS_SetNoteTuningWithId");
@@ -565,6 +572,25 @@ bool MTS_Source_ShouldUpdateLibrary()                               { return glo
 void MTS_SetSourceName(const char *name, int sourceId)              { if (global.SetSourceName) global.SetSourceName(name, sourceId); }
 int  MTS_GetNumClients()                                            { return global.GetNumClients ? global.GetNumClients() : 0; }
 // clang-format on
+
+int MTS_GetClientNames(char names[][kMtsEspClientNameSize], int maxNames, int *numUnnamed, int sourceId)
+{
+    if (global.GetClientNames)
+    {
+        int unnamed = 0;
+        int named = global.GetClientNames(sourceId, names ? names[0] : 0, maxNames, &unnamed);
+        if (numUnnamed)
+            *numUnnamed = unnamed;
+        return named;
+    }
+    // A single-source library, on which every client follows the only source, or no library
+    if (numUnnamed)
+        *numUnnamed = sourceId == MTS_ESP_REGISTERED_WITH_SINGLE_SOURCE_LIB ? MTS_GetNumClients() : 0;
+    return 0;
+}
+
+// A single-source library can't list clients, so the count is all that can change
+int MTS_GetClientChangeCount() { return global.GetClientChangeCount ? global.GetClientChangeCount() : MTS_GetNumClients(); }
 
 // sourceId == MTS_ESP_REGISTERED_WITH_SINGLE_SOURCE_LIB (i.e. -1, the default when omitted, see
 // MtsEspSource.h section 10) is not a real registered source id, so it always routes through the

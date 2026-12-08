@@ -22,6 +22,7 @@ Some other useful optional implementation suggestions include:
 * When a note-on message is received, a client can check to see if the note should be filtered out and ignored. This allows a source to define a keyboard map that includes unmapped keys.
 * Allow users the choice of applying retuning only at note-on, or continuously whilst notes are playing.
 * Display the MTS-ESP connection status on your UI.
+* Give the client a name, so that a source can show the user which clients are following it.
 
 See the notes in `MtsEspClient.h` for a full list of required, recommended and and optional steps for implementation.
 
@@ -44,6 +45,8 @@ A [Max Package](http://github.com/ODDSound/MTS-ESP-Max-Package) is available whi
 A source provides the tuning and keyboard mapping that connected clients adhere to.
 
 MTS-ESP supports up to 16 simultaneous sources. A source registers with `MTS_RegisterSource()` and is assigned an id which it must store and connect back to when a host restores plug-in state, so that clients connect to the correct source when a DAW session loads. A source built with an earlier version of the API, or still using the deprecated `MTS_RegisterMaster()`, must be the only source, it can't be used alongside other sources.
+
+A source can list the clients following it with `MTS_GetClientNames()`, giving the names of clients that supply one and a count of the rest.
 
 See the notes in `MtsEspSource.h` for a detailed explanation of all features of the Source API.
 
@@ -124,7 +127,7 @@ MTS-ESP supports inter-process communication, to allow for hosts which can run p
 
 On macOS and Linux, `libMTS` creates (or expects to find) a lock file for each user, used internally to synchronize source registration across processes. It lives at `/private/tmp/MTS-ESP-<uid>.lock` on macOS and `/var/lock/MTS-ESP-<uid>.lock` on Linux, or `/tmp/MTS-ESP-<uid>.lock` if `/var/lock` isn't writable, where `<uid>` is the user id. These folders are typically world-writable by default, hence not including the file in the installers. Beside it, `libMTS` creates a folder with the same name, without `.lock` and ending in the size of its shared memory, only open to that user, holding a small locked file for each process using MTS-ESP, which tells other processes that it's still running. Each user also has their own shared memory, so plug-ins only share tuning with others run by the same user.
 
-If the process in which a source plug-in is running crashes, it will not have a chance to de-register itself and clear the `active` flag for its slot in shared memory. MTS-ESP automatically detects and reclaims slots left behind by a crashed source process using OS-level process-liveness checks, performed only when the library loads or unloads, when a source or client registers, and when sources are enumerated (never in functions expected to be called in the process thread), so in most crash-then-relaunch cases no user action is needed at all. The same checks remove clients left behind by a crashed process from the count returned by `MTS_GetNumClients()`, without affecting clients in other processes. As a fallback for whatever automatic detection can't resolve, functions are also provided with which a source can re-initialize the MTS-ESP library (or just a single source's slot) to its default state, after which it can attempt to register itself again.
+If the process in which a source plug-in is running crashes, it will not have a chance to de-register itself and clear the `active` flag for its slot in shared memory. MTS-ESP automatically detects and reclaims slots left behind by a crashed source process using OS-level process-liveness checks, performed only when the library loads or unloads, when a source or client registers, and when sources are enumerated (never in functions expected to be called in the process thread), so in most crash-then-relaunch cases no user action is needed at all. The same checks remove clients left behind by a crashed process from the count returned by `MTS_GetNumClients()` and the clients listed by `MTS_GetClientNames()`, without affecting clients in other processes. As a fallback for whatever automatic detection can't resolve, functions are also provided with which a source can re-initialize the MTS-ESP library (or just a single source's slot) to its default state, after which it can attempt to register itself again.
 
 It is possible to disable IPC support entirely, or to disable just the automatic crash detection, by editing the config file in this repo, MTS-ESP.conf, and placing it at:
 

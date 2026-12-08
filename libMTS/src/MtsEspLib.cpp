@@ -551,6 +551,25 @@ struct MtsEspProcess
 // Atomics in the shared data must work between processes and keep the layout of a plain int
 static_assert(ATOMIC_INT_LOCK_FREE == 2 && sizeof(std::atomic<int>) == sizeof(int), "std::atomic<int> must be lock-free and int sized");
 
+// Number of clients which can be listed by a source. Clients beyond this are still counted in
+// MtsEspData::numClients, and are listed as unnamed clients of the default source.
+static const int kMtsEspMaxClientEntries = 1024;
+
+// A handle for a client entry is its index in the low bits and its serial in the rest, so a handle
+// left from before the entry was cleared is ignored.
+static const int kMtsEspClientIndexBits = 10;
+static const int kMtsEspClientSerialMask = 0xFFFFF;
+static_assert(kMtsEspMaxClientEntries == 1 << kMtsEspClientIndexBits, "client entry handles need an index bit for each entry");
+
+// A client registered with MTS_RegisterClientEntry(), letting a source list the clients following it.
+struct MtsEspClientEntry
+{
+    int process; // index + 1 of the owning process in MtsEspData::processes, 0 = free entry, modified under DataLock
+    std::atomic<int> serial; // changed each time the entry is claimed or cleared, modified under DataLock
+    std::atomic<int> binding; // the client's source id and deregistration count, packed by packClientBinding()
+    char name[kMtsEspClientNameSize]; // empty if the client hasn't supplied one, modified under DataLock
+};
+
 // Tuning state for a single source.
 struct MtsEspSourceData
 {
@@ -604,6 +623,14 @@ struct MtsEspData
     // numClients after a crash and to detect shared data left behind by crashed processes.
     MtsEspProcess processes[kMtsEspMaxProcesses];
     int numUntrackedClients; // clients counted in numClients with no entry in processes (table full), modified under DataLock
+
+    // Clients a source can list. A client which registered with MTS_RegisterClient() instead,
+    // which includes every client built with the 1.x API, has no entry but is counted in numClients.
+    MtsEspClientEntry clients[kMtsEspMaxClientEntries];
+
+    // Bumped whenever the clients a source would list might have changed, so a source can poll this
+    // without locking and only list them again when it changes.
+    std::atomic<int> clientChangeCount;
 };
 
 static MtsEspData *data = nullptr;
@@ -632,6 +659,59 @@ static int resolveDefaultSourceId(MtsEspData *d)
     if (d->defaultSourceId >= 0 && d->defaultSourceId < kMtsEspMaxSources && d->sources[d->defaultSourceId].active)
         return d->defaultSourceId;
     return d->lowestActiveSourceId;
+}
+
+static inline void clientsChanged(MtsEspData *d) { d->clientChangeCount++; }
+
+// A client entry's binding: the bound source id + 1 in the low 5 bits, and the slot's deregistration
+// count when the client bound to it in the rest. Packed as MTSClient::packBinding() in the client
+// API does, so the count is compared with the same number of bits as the client compares it.
+static inline int packClientBinding(int sourceId, uint32_t deregistrationCount)
+{
+    return static_cast<int>((deregistrationCount << 5) | static_cast<uint32_t>(sourceId + 1));
+}
+
+// The source a client entry follows, given the default source's id. A client bound to a source
+// which has since de-registered follows the default source, as the client reverts its own binding
+// when it next reads it, which it doesn't report.
+static int followedSourceId(MtsEspData *d, const MtsEspClientEntry &e, int defaultId)
+{
+    const int binding = e.binding.load(std::memory_order_relaxed);
+    const int id = (binding & 31) - 1;
+    if (id < 0 || id >= kMtsEspMaxSources || packClientBinding(id, d->sourceDeregistrationCount[id]) != binding)
+        return defaultId;
+    return id;
+}
+
+// Frees a client entry, changing its serial so the client's handle is no longer accepted.
+static void clearClientEntry(MtsEspClientEntry *e)
+{
+    e->process = 0;
+    e->serial = (e->serial + 1) & kMtsEspClientSerialMask;
+    e->binding = 0;
+    memset(e->name, 0, sizeof(e->name));
+}
+
+// Frees every client entry owned by a process, given as its index + 1 in processes, or every
+// entry if process is 0. Callers must hold DataLock.
+static void clearClientEntries(MtsEspData *d, int process)
+{
+    for (int i = 0; i < kMtsEspMaxClientEntries; i++)
+        if (d->clients[i].process && (!process || d->clients[i].process == process))
+            clearClientEntry(&d->clients[i]);
+    clientsChanged(d);
+}
+
+// The entry a handle from MTS_RegisterClientEntry() refers to, or nullptr if it's no longer valid.
+// Doesn't lock, so the entry can be cleared and claimed again straight after.
+static MtsEspClientEntry *clientEntry(MtsEspData *d, int handle)
+{
+    if (!d || handle < 0)
+        return nullptr;
+    MtsEspClientEntry *e = &d->clients[handle & (kMtsEspMaxClientEntries - 1)];
+    if (e->serial.load(std::memory_order_relaxed) != handle >> kMtsEspClientIndexBits)
+        return nullptr;
+    return e;
 }
 
 // Keeps MtsEspData::legacyTable/legacyChannelTables in sync with whichever source currently
@@ -764,6 +844,7 @@ static int registerSource(MtsEspData *d, int requestedId, bool syncMirror = true
     captureOwnerIdentity(&d->sources[id].ownerPid, &d->sources[id].ownerStartTime, &d->sources[id].ownerPidNamespace);
     if (d->lowestActiveSourceId == -1 || id < d->lowestActiveSourceId)
         d->lowestActiveSourceId = id;
+    clientsChanged(d); // can change the default source
     if (syncMirror)
         syncLegacyDefaultTable(d);
     return id;
@@ -773,6 +854,7 @@ static int registerSource(MtsEspData *d, int requestedId, bool syncMirror = true
 // another slot. Not a deregistration, so clients bound to it keep waiting.
 static void vacateSlot(MtsEspData *d, int id)
 {
+    clientsChanged(d); // can change the default source
     d->sources[id].active = false;
     d->sources[id].ownerPid = 0;
     d->sources[id].ownerStartTime = 0;
@@ -810,7 +892,7 @@ static void deactivateSource(MtsEspData *d, int id, bool countAsDeregistration)
     if (!d || id < 0 || id >= kMtsEspMaxSources)
         return;
     if (countAsDeregistration && d->sources[id].active)
-        d->sourceDeregistrationCount[id]++;
+        d->sourceDeregistrationCount[id]++; // releaseSlot() reports the change to clients following it
     releaseSlot(d, id);
 }
 
@@ -844,11 +926,13 @@ static void initData(MtsEspData *d, bool firstAttach)
     {
         memset(d->processes, 0, sizeof(d->processes));
         d->numUntrackedClients = 0;
+        clearClientEntries(d, 0);
     }
     recountClients(d);
     d->defaultSourceId = -1;
     d->lowestActiveSourceId = -1;
     d->hasLegacySource = false;
+    clientsChanged(d);
     syncLegacyDefaultTable(d);
 }
 
@@ -1328,6 +1412,7 @@ static void freeProcess(MtsEspData *d, MtsEspProcess *p)
 {
     int n = d->numClients - p->count;
     d->numClients = n > 0 ? n : 0;
+    clearClientEntries(d, static_cast<int>(p - d->processes) + 1);
     memset(p, 0, sizeof(*p));
 }
 
@@ -1580,6 +1665,7 @@ static void reinitializeAll()
         for (int i = 0; i < kMtsEspMaxProcesses; i++)
             data->processes[i].count = 0;
         data->numUntrackedClients = 0;
+        clearClientEntries(data, 0);
     }
     initData(data, false);
 }
@@ -1625,6 +1711,7 @@ bool MTS_SetDefaultSource(int sourceId)
     if (sourceId >= 0 && !data->sources[sourceId].active)
         return false;
     data->defaultSourceId = sourceId;
+    clientsChanged(data);
     syncLegacyDefaultTable(data);
     return true;
 }
@@ -1879,30 +1966,66 @@ void MTS_ClearNoteFilterMultiChannel(signed char midichannel)                   
 
 // Client
 
+// Counts a client, and with withEntry claims an entry for it so that a source can list it. Returns
+// a handle for the entry, or -1 if there isn't one. Callers must hold DataLock.
+static int registerClient(bool withEntry)
+{
+    deactivateStaleSlots(data);
+    int handle = -1;
+    if (MtsEspProcess *p = findProcess(data, true))
+    {
+        p->count++;
+        for (int i = 0; i < kMtsEspMaxClientEntries && withEntry && handle == -1; i++)
+        {
+            MtsEspClientEntry *e = &data->clients[i];
+            if (e->process)
+                continue;
+            clearClientEntry(e); // gives it a new serial
+            e->process = static_cast<int>(p - data->processes) + 1;
+            handle = (e->serial << kMtsEspClientIndexBits) | i;
+        }
+    }
+    else
+    {
+        data->numUntrackedClients++; // still counted if the table is full, just never crash-corrected
+    }
+    data->numClients++;
+    clientsChanged(data);
+    return handle;
+}
+
 void MTS_RegisterClient()
 {
     if (!data)
         return;
     DataLock lk;
-    deactivateStaleSlots(data);
-    if (MtsEspProcess *p = findProcess(data, true))
-        p->count++;
-    else
-        data->numUntrackedClients++; // still counted if the table is full, just never crash-corrected
-    data->numClients++;
+    registerClient(false);
 }
 
-void MTS_DeregisterClient()
+int MTS_RegisterClientEntry()
 {
     if (!data)
-        return;
+        return -1;
     DataLock lk;
+    return registerClient(true);
+}
+
+// Removes a client from the count, and its entry if it has one. A handle of -1 means none.
+static void deregisterClient(int handle)
+{
     MtsEspProcess *p = findProcess(data, false);
+    // A fork() child tearing down a client inherited from its parent finds no entry of its own
+    MtsEspClientEntry *e = clientEntry(data, handle);
+    if (p && e && e->process == static_cast<int>(p - data->processes) + 1)
+        clearClientEntry(e);
     if (p && p->count > 0)
     {
         p->count--;
         if (!p->count && !p->attached)
+        {
+            clearClientEntries(data, static_cast<int>(p - data->processes) + 1); // none should be left, but none may outlive its process entry
             memset(p, 0, sizeof(*p));
+        }
     }
     else if (data->numUntrackedClients > 0)
     {
@@ -1914,6 +2037,60 @@ void MTS_DeregisterClient()
     }
     if (data->numClients > 0)
         data->numClients--;
+    clientsChanged(data);
+}
+
+void MTS_DeregisterClient()
+{
+    if (!data)
+        return;
+    DataLock lk;
+    deregisterClient(-1);
+}
+
+void MTS_DeregisterClientEntry(int handle)
+{
+    if (!data)
+        return;
+    DataLock lk;
+    deregisterClient(handle);
+}
+
+void MTS_SetClientName(int handle, const char *name)
+{
+    if (!data || !name)
+        return;
+    DataLock lk;
+    MtsEspClientEntry *e = clientEntry(data, handle);
+    if (!e || !e->process)
+        return;
+    // Copies whole UTF-8 characters only, so a source never shows half of one. The last byte stays
+    // null, see clearClientEntry().
+    size_t n = strlen(name);
+    if (n > sizeof(e->name) - 1)
+    {
+        n = sizeof(e->name) - 1;
+        size_t lead = n;
+        while (lead > 0 && (static_cast<unsigned char>(name[lead]) & 0xC0) == 0x80)
+            lead--;
+        n = lead; // name[n] is the first byte not copied, so cut before the character it's in
+    }
+    memset(e->name, 0, sizeof(e->name));
+    memcpy(e->name, name, n);
+    clientsChanged(data);
+}
+
+// Called whenever the client's binding changes, which may be on the process thread, so never locks.
+// A full reset in between finding the entry and storing to it could leave the binding in another
+// client's entry. That client is then listed under the wrong source until it binds again, which a
+// user re-initializing after a crash can accept.
+void MTS_SetClientSourceId(int handle, int sourceId, int deregistrationCount)
+{
+    MtsEspClientEntry *e = clientEntry(data, handle);
+    if (!e || sourceId < -1 || sourceId >= kMtsEspMaxSources)
+        return;
+    e->binding.store(packClientBinding(sourceId, sourceId >= 0 ? static_cast<uint32_t>(deregistrationCount) : 0), std::memory_order_relaxed);
+    clientsChanged(data);
 }
 
 // Reads only the active flags, without locking or sweeping for crashed processes, so it's cheap
@@ -1941,6 +2118,49 @@ int MTS_GetRegisteredSourceIds(int *outIds, int maxCount)
             outIds[n++] = i;
     return n;
 }
+
+int MTS_GetClientNames(int sourceId, char *names, int maxNames, int *numUnnamed)
+{
+    if (numUnnamed)
+        *numUnnamed = 0;
+    if (!data)
+        return 0;
+    DataLock lk;
+    deactivateStaleSlots(data);
+    const int defaultId = resolveDefaultSourceId(data);
+    if (sourceId == -1)
+        sourceId = defaultId;
+    if (!validSourceSlot(sourceId))
+        return 0;
+    int named = 0, unnamed = 0, entries = 0;
+    for (int i = 0; i < kMtsEspMaxClientEntries; i++)
+    {
+        const MtsEspClientEntry &e = data->clients[i];
+        if (!e.process)
+            continue;
+        entries++;
+        if (followedSourceId(data, e, defaultId) != sourceId)
+            continue;
+        if (!e.name[0])
+        {
+            unnamed++;
+            continue;
+        }
+        if (names && named < maxNames)
+            memcpy(names + named * kMtsEspClientNameSize, e.name, kMtsEspClientNameSize);
+        named++;
+    }
+    // Clients without an entry registered with MTS_RegisterClient(), so were built with the 1.x API
+    // and can only follow the default source, or are beyond the entry or process table.
+    const int numClients = data->numClients;
+    if (sourceId == defaultId && numClients > entries)
+        unnamed += numClients - entries;
+    if (numUnnamed)
+        *numUnnamed = unnamed;
+    return named;
+}
+
+int MTS_GetClientChangeCount() { return data ? data->clientChangeCount.load(std::memory_order_relaxed) : 0; }
 
 const char *MTS_GetSourceName(int sourceId)
 {

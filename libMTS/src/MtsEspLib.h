@@ -48,6 +48,8 @@ MTS_ESP_EXPORT bool WINAPI MTS_SetDefaultSource(int sourceId);
 MTS_ESP_EXPORT int WINAPI MTS_GetDefaultSourceId(bool resolveDefault);
 MTS_ESP_EXPORT void WINAPI MTS_SetSourceName(const char *name, int sourceId);
 MTS_ESP_EXPORT int WINAPI MTS_GetNumClients();
+MTS_ESP_EXPORT int WINAPI MTS_GetClientNames(int sourceId, char *names, int maxNames, int *numUnnamed); // sourceId == -1 accepted here and resolves to the current default source
+MTS_ESP_EXPORT int WINAPI MTS_GetClientChangeCount();
 
 // Source setters, taking explicit valid source id in range [0, 15]
 MTS_ESP_EXPORT void WINAPI MTS_SetNoteTuningsWithId(const double *freqs, int sourceId);
@@ -92,6 +94,10 @@ MTS_ESP_EXPORT void WINAPI MTS_ClearNoteFilterMultiChannel(signed char midichann
 // Client
 MTS_ESP_EXPORT void WINAPI MTS_RegisterClient();
 MTS_ESP_EXPORT void WINAPI MTS_DeregisterClient();
+MTS_ESP_EXPORT int WINAPI MTS_RegisterClientEntry();
+MTS_ESP_EXPORT void WINAPI MTS_DeregisterClientEntry(int handle);
+MTS_ESP_EXPORT void WINAPI MTS_SetClientName(int handle, const char *name);
+MTS_ESP_EXPORT void WINAPI MTS_SetClientSourceId(int handle, int sourceId, int deregistrationCount);
 MTS_ESP_EXPORT int WINAPI MTS_GetNumRegisteredSources();
 MTS_ESP_EXPORT int WINAPI MTS_GetRegisteredSourceIds(int *outIds, int maxCount);
 MTS_ESP_EXPORT const char * WINAPI MTS_GetSourceName(int sourceId); // sourceId == -1 accepted here and resolves to the current default source

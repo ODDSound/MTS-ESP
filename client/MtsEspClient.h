@@ -39,8 +39,16 @@ extern "C"
 
         MTS_DeregisterClient(client);
 
-     NOTE: MTS_RegisterClient and MTS_DeregisterClient must not be called from the process thread
-     as they may lock or make system calls.
+     It's also recommended to give the client a name, so that a source can show the user which
+     clients are following it. Typically this is the name of your plug-in:
+
+        MTS_SetClientName(client, "Plug-in Name");
+
+     The name can be changed at any time, e.g. to add the name of the track the plug-in is on if the
+     host supplies it. Names longer than kMtsEspClientNameSize - 1 bytes are truncated.
+
+     NOTE: MTS_RegisterClient, MTS_DeregisterClient and MTS_SetClientName must not be called from
+     the process thread as they may lock or make system calls.
 
 
      2. REQUIRED: Query retuning when a note-on message is received and adjust tuning accordingly.
@@ -242,6 +250,11 @@ extern "C"
     // system calls.
     extern MTSClient *MTS_RegisterClient();
     extern void MTS_DeregisterClient(MTSClient *client);
+
+    // Set a name to identify this client in a source's list of the clients following it, see
+    // section 1 above. Names longer than kMtsEspClientNameSize - 1 bytes are truncated. NOTE: this
+    // function must not be called from the process thread as it may lock or make system calls.
+    extern void MTS_SetClientName(MTSClient *client, const char *name);
 
     // Check if the client is currently connected to a source plug-in.
     extern bool MTS_HasSource(MTSClient *client);
