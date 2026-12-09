@@ -79,6 +79,13 @@ This is the dynamic library through which a source connects to clients. If you a
 | Windows (x86 build) | `%ProgramFiles(x86)%\Common Files\MTS-ESP\LIBMTS.dll` |
 | Windows (arm64 build) | `%ProgramW6432%\Common Files\MTS-ESP\LIBMTS_arm64.dll` |
   
+On Linux systems without a writable `/usr/local`, or where the DAW is installed with Flatpak and can't see it, plug-ins built with MTS-ESP 2.0 or later also look for the library in two more places, in this order, if `/usr/local/lib/libMTS.so` can't be loaded:
+
+1. The path in the `MTS_ESP_LIB_PATH` environment variable. A full path is loaded as it is. A bare file name, such as `libMTS.so`, is looked for wherever the system's dynamic linker looks, which includes the folders in `LD_LIBRARY_PATH` and any set up with `ldconfig`
+2. `~/.local/lib/libMTS.so`, which the Linux installer uses with `--user`
+
+Plug-ins built with earlier versions only look in `/usr/local/lib`. On NixOS, a symlink there to the library in the Nix store works for those too, for example `systemd.tmpfiles.rules = [ "L+ /usr/local/lib/libMTS.so - - - - ${libmts}/lib/libMTS.so" ];`.
+
 On Windows on Arm, native arm64 plug-ins must be built with MTS-ESP 2.0 or later. x64 plug-ins running under emulation use the x64 library as usual and can connect to native arm64 plug-ins.
 
 Windows, Mac and Linux installers are available on the [releases page](https://github.com/ODDSound/MTS-ESP/releases/latest), which you can bundle into your own installer or, if you prefer, just include the library files and install to the above locations. The Mac installer is notarized and compatible with macOS 10.15+. Standalone source or client apps on macOS may need extra entitlements, see [macOS Entitlements](#macos-entitlements) below. The Linux installer is a `.tar.gz` containing `install.sh`. Extract it and run `sudo ./install.sh` (add `--uninstall` to remove).
@@ -137,6 +144,8 @@ It is possible to disable IPC support entirely, or to disable just the automatic
 | Linux | `/usr/local/etc/MTS-ESP.conf` |
 | Windows (x64 build) | `%ProgramW6432%\Common Files\MTS-ESP\MTS-ESP.conf` |
 | Windows (x86 build) | `%ProgramFiles(x86)%\Common Files\MTS-ESP\MTS-ESP.conf` |
+
+On Linux, `~/.config/MTS-ESP/MTS-ESP.conf` is read instead if `/usr/local/etc/MTS-ESP.conf` doesn't exist. Changing it only affects plug-ins run by that user.
 
 If the file or entries in it are not found, IPC support and automatic crash detection will both be enabled by default. It is important that the functions to re-initialize MTS-ESP are only called if IPC is enabled. A further function is provided so a source plug-in can check if this is the case.
 

@@ -4,33 +4,57 @@
 #   library: /usr/local/lib/libMTS.so
 #   config:  /usr/local/etc/MTS-ESP.conf (only consulted if present, not required)
 #
+# With --user it installs for the current user only, without root, for systems without a writable
+# /usr/local such as NixOS, or a DAW installed with Flatpak:
+#   library: ~/.local/lib/libMTS.so
+#   config:  ~/.config/MTS-ESP/MTS-ESP.conf
+# Only plug-ins built with MTS-ESP 2.0 or later look there, and only if /usr/local/lib/libMTS.so
+# can't be loaded.
+#
 # This script ships inside the MtsEspLibrary_v<version>_linux*.tar.gz produced by build.sh, next to
 # a MTS-ESP.conf and a lib/<arch>/libMTS.so for each architecture that tarball was built with.
 # Extract the archive and run this script from inside it, it doesn't work standalone.
 #
 # Usage: sudo ./install.sh [--uninstall]
+#        ./install.sh --user [--uninstall]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 UNINSTALL=0
+USER_INSTALL=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --uninstall) UNINSTALL=1; shift ;;
+        --user) USER_INSTALL=1; shift ;;
         *) echo "ERROR: unknown argument: $1" >&2; exit 1 ;;
     esac
 done
 
-if [ "$EUID" -ne 0 ]; then
-    echo "ERROR: must be run as root, e.g. sudo $0" >&2
-    exit 1
+if [ "$USER_INSTALL" -eq 1 ]; then
+    # under sudo, HOME and the owner of the files would be root's rather than the user's
+    if [ "$EUID" -eq 0 ]; then
+        echo "ERROR: --user installs for the user running it, so run it without sudo" >&2
+        exit 1
+    fi
+    if [ -z "${HOME:-}" ]; then
+        echo "ERROR: HOME isn't set" >&2
+        exit 1
+    fi
+    LIB_DEST="$HOME/.local/lib/libMTS.so"
+    CONF_DEST="$HOME/.config/MTS-ESP/MTS-ESP.conf"
+else
+    if [ "$EUID" -ne 0 ]; then
+        echo "ERROR: must be run as root, e.g. sudo $0, or use --user to install for this user only" >&2
+        exit 1
+    fi
+    LIB_DEST=/usr/local/lib/libMTS.so
+    CONF_DEST=/usr/local/etc/MTS-ESP.conf
 fi
-
-LIB_DEST=/usr/local/lib/libMTS.so
-CONF_DEST=/usr/local/etc/MTS-ESP.conf
 
 if [ "$UNINSTALL" -eq 1 ]; then
     rm -f "$LIB_DEST" "$CONF_DEST"
+    [ "$USER_INSTALL" -eq 1 ] && rmdir "$(dirname "$CONF_DEST")" 2>/dev/null || true
     echo "MTS-ESP uninstalled"
     exit 0
 fi
@@ -72,7 +96,7 @@ UPGRADING=0
 [ -f "$LIB_DEST" ] && UPGRADING=1
 
 # in a subshell so a restrictive umask can't create directories other users' hosts can't read
-(umask 022 && mkdir -p /usr/local/lib /usr/local/etc)
+(umask 022 && mkdir -p "$(dirname "$LIB_DEST")" "$(dirname "$CONF_DEST")")
 install -m 755 "$LIB_SRC" "$LIB_DEST"
 
 # don't overwrite an existing configuration on install

@@ -103,7 +103,35 @@ static bool mtsEspGetCommonFilesFolder(WCHAR *buffer)
 #ifdef __APPLE__
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#else
+#include <pwd.h>
 #endif
+#endif
+
+#if !defined(MTS_ESP_WIN) && !defined(__APPLE__)
+// Writes the user's home folder followed by subpath to buffer, returning false if the home folder
+// can't be found or the result wouldn't fit. Uses HOME, or the password database if HOME isn't set.
+// XDG_CONFIG_HOME and similar are ignored on purpose, as Flatpak points them into each app's own
+// folder, and every process run by a user has to find the same files. Used here for the per-user
+// config file, for systems without a writable /usr/local such as NixOS, or a DAW installed with
+// Flatpak. The client and source files each have a copy of this too, which they also use to find a
+// per-user library.
+static bool mtsEspGetHomePath(char *buffer, size_t size, const char *subpath)
+{
+    const char *home = getenv("HOME");
+    char passwdBuffer[4096];
+    if (!home || home[0] != '/')
+    {
+        struct passwd entry;
+        struct passwd *result = 0;
+        if (getpwuid_r(getuid(), &entry, passwdBuffer, sizeof(passwdBuffer), &result) != 0 || !result ||
+            !result->pw_dir || result->pw_dir[0] != '/')
+            return false;
+        home = result->pw_dir;
+    }
+    int length = snprintf(buffer, size, "%s%s", home, subpath);
+    return length > 0 && static_cast<size_t>(length) < size;
+}
 #endif
 
 // Best-effort OS-level process-identity checks, used only by the crash recovery slot sweep further
@@ -1029,6 +1057,11 @@ public:
 #else
         if (!(confFile = fopen("/Library/Application Support/MTS-ESP/MTS-ESP.conf", "r")))
             confFile = fopen("/usr/local/etc/MTS-ESP.conf", "r");
+#ifndef __APPLE__
+        char homeConfPath[4096];
+        if (!confFile && mtsEspGetHomePath(homeConfPath, sizeof(homeConfPath), "/.config/MTS-ESP/MTS-ESP.conf"))
+            confFile = fopen(homeConfPath, "r");
+#endif
 #endif
         bool useIPC = true; // use IPC by default
         if (confFile)

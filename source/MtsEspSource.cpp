@@ -82,9 +82,40 @@ static bool mtsEspGetCommonFilesFolder(WCHAR *buffer)
 }
 #else
 #include <dlfcn.h>
+#ifndef __APPLE__
+#include <pwd.h>
+#include <stdlib.h>
+#include <unistd.h>
+#endif
 #endif
 #include <stdio.h>
 #include <string.h>
+
+#if !defined(MTS_ESP_WIN) && !defined(__APPLE__)
+// Writes the user's home folder followed by subpath to buffer, returning false if the home folder
+// can't be found or the result wouldn't fit. Uses HOME, or the password database if HOME isn't set.
+// XDG_CONFIG_HOME and similar are ignored on purpose, as Flatpak points them into each app's own
+// folder, and every process run by a user has to find the same files. Used for the per-user library
+// and config file, for systems without a writable /usr/local such as NixOS, or a DAW installed with
+// Flatpak. The client, source and library files each have a copy of this, and the
+// library only uses it for the config file.
+static bool mtsEspGetHomePath(char *buffer, size_t size, const char *subpath)
+{
+    const char *home = getenv("HOME");
+    char passwdBuffer[4096];
+    if (!home || home[0] != '/')
+    {
+        struct passwd entry;
+        struct passwd *result = 0;
+        if (getpwuid_r(getuid(), &entry, passwdBuffer, sizeof(passwdBuffer), &result) != 0 || !result ||
+            !result->pw_dir || result->pw_dir[0] != '/')
+            return false;
+        home = result->pw_dir;
+    }
+    int length = snprintf(buffer, size, "%s%s", home, subpath);
+    return length > 0 && static_cast<size_t>(length) < size;
+}
+#endif
 
 // Any function's address, cast to its real type once looked up. GCC accepts casts between this and
 // any other function pointer type without a warning.
@@ -267,11 +298,26 @@ struct MtsEspSourceGlobal
 
     HINSTANCE handle;
 #else
-    // Opens the library, leaving handle null if it isn't installed
+    // Opens the library, leaving handle null if it isn't installed. Plug-ins built with MTS-ESP 1.x
+    // only look in /usr/local/lib on Linux, so that comes first. If it's there, every plug-in in the
+    // process uses the same library, whichever version it was built with. MTS_ESP_LIB_PATH and
+    // ~/.local/lib are for systems without a writable /usr/local, such as NixOS, or a DAW installed
+    // with Flatpak. MTS_ESP_LIB_PATH can be a full path, or a bare file name for the dynamic linker
+    // to search for. A library built for another architecture fails to load, and the next is tried.
     void open_lib()
     {
-        if (!(handle = dlopen("/Library/Application Support/MTS-ESP/libMTS.dylib", RTLD_NOW)))
-            handle = dlopen("/usr/local/lib/libMTS.so", RTLD_NOW);
+        if ((handle = dlopen("/Library/Application Support/MTS-ESP/libMTS.dylib", RTLD_NOW)))
+            return;
+        if ((handle = dlopen("/usr/local/lib/libMTS.so", RTLD_NOW)))
+            return;
+#ifndef __APPLE__
+        const char *path = getenv("MTS_ESP_LIB_PATH");
+        if (path && *path && (handle = dlopen(path, RTLD_NOW)))
+            return;
+        char buffer[4096];
+        if (mtsEspGetHomePath(buffer, sizeof(buffer), "/.local/lib/libMTS.so"))
+            handle = dlopen(buffer, RTLD_NOW);
+#endif
     }
 
     mts_esp_proc symbol(const char *name) { return (mts_esp_proc)dlsym(handle, name); }

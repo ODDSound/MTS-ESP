@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 - Added client names, and listing the clients following each source
+- Added a per-user config file on Linux, `~/.config/MTS-ESP/MTS-ESP.conf`, read if `/usr/local/etc/MTS-ESP.conf` doesn't exist
+- Added `--user` to the Linux installer, which installs to `~/.local/lib` and `~/.config/MTS-ESP` without root
 
 ## [2.00b1] - 2026-12-02
 

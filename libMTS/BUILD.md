@@ -122,7 +122,9 @@ configuration was built.
 | Windows (x86 build) | `%ProgramFiles(x86)%\Common Files\MTS-ESP\LIBMTS.dll` |
 
 These are fixed, non-configurable paths used by Clients and Sources when calling
-dlopen/LoadLibraryW. Not affected by `CMAKE_INSTALL_PREFIX`.
+dlopen/LoadLibraryW. Not affected by `CMAKE_INSTALL_PREFIX`. On Linux, Clients and Sources fall back
+to `MTS_ESP_LIB_PATH` and `~/.local/lib/libMTS.so` if `/usr/local/lib/libMTS.so` can't be loaded (see
+the top-level README). `cmake --install` doesn't install to those, so copy the library there yourself.
 
 **This needs elevated privileges.** All three destinations are protected system locations, so run
 `cmake --install` with `sudo` (macOS/Linux) or from an elevated/Administrator shell (Windows), or
