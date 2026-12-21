@@ -753,20 +753,29 @@ static void syncLegacyDefaultTable(MtsEspData *d)
 {
     if (!d)
         return;
-    std::atomic_thread_fence(std::memory_order_seq_cst); // pairs with repairLegacyDefaultTables()
-    int id = resolveDefaultSourceId(d);
-    if (id >= 0 && !d->sources[id].bypassed)
+    int id;
+    bool bypassed;
+    do
     {
-        memcpy(d->legacyTable, d->sources[id].table, 128 * sizeof(double));
-        for (int c = 0; c < 16; c++)
-            memcpy(d->legacyChannelTables[c], d->sources[id].channelTables[c], 128 * sizeof(double));
-    }
-    else
-    {
-        memcpy(d->legacyTable, twelveTetTable(), sizeof(d->legacyTable));
-        for (int c = 0; c < 16; c++)
-            memcpy(d->legacyChannelTables[c], d->legacyTable, 128 * sizeof(double));
-    }
+        std::atomic_thread_fence(std::memory_order_seq_cst); // pairs with repairLegacyDefaultTables()
+        id = resolveDefaultSourceId(d);
+        bypassed = id >= 0 && d->sources[id].bypassed;
+        if (id >= 0 && !bypassed)
+        {
+            memcpy(d->legacyTable, d->sources[id].table, 128 * sizeof(double));
+            for (int c = 0; c < 16; c++)
+                memcpy(d->legacyChannelTables[c], d->sources[id].channelTables[c], 128 * sizeof(double));
+        }
+        else
+        {
+            memcpy(d->legacyTable, twelveTetTable(), sizeof(d->legacyTable));
+            for (int c = 0; c < 16; c++)
+                memcpy(d->legacyChannelTables[c], twelveTetTable(), 128 * sizeof(double));
+        }
+        // Another thread can change the default or bypass the source, and finish its own sync,
+        // while this one is copying. Copying again then means the last copy to finish is right.
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+    } while (resolveDefaultSourceId(d) != id || (id >= 0 && d->sources[id].bypassed != bypassed));
 }
 
 // The setters below run on the process thread without the lock, so the default can change, or the
