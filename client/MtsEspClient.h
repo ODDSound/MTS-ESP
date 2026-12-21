@@ -189,6 +189,13 @@ extern "C"
 
         bool has_source = MTS_HasSource(client);
 
+     To also show whether that source is bypassed, call:
+
+        bool bypassed = MTS_SourceIsBypassed(client);
+
+     While its source is bypassed, the client gets 12-TET, not its local tuning, and MTS_HasSource
+     stays true.
+
 
      12. OPTIONAL: It is possible to query the name of the current scale. This function is
      necessarily supplied for the case where a client is sending MTS SysEx messages, however it can
@@ -259,6 +266,11 @@ extern "C"
     // Check if the client is currently connected to a source plug-in.
     extern bool MTS_HasSource(MTSClient *client);
     extern bool MTS_HasMaster(MTSClient *client); // deprecated, provided for legacy MTS-ESP 1.x support, calls MTS_HasSource
+
+    // Check if the source the client is connected to is bypassed, e.g. to show this to the user.
+    // While it is, the client gets 12-TET from it, not its local tuning, and MTS_HasSource stays
+    // true. Returns false with no source, or if the library doesn't support bypassing.
+    extern bool MTS_SourceIsBypassed(MTSClient *client);
 
     // Check if the MTS-ESP dynamic library needs to be updated to use all features in this version
     // of the API.

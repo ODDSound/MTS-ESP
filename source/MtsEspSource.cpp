@@ -128,6 +128,7 @@ typedef void (*mts_void__int)(int);
 typedef bool (*mts_bool__void)(void);
 typedef void (*mts_void__void)(void);
 typedef bool (*mts_bool__int)(int);
+typedef bool (*mts_bool__bool_int)(bool, int);
 typedef void (*mts_void__pConstChar_int)(const char *, int);
 typedef void (*mts_void__pConstDouble_int)(const double *, int);
 typedef void (*mts_void__double_char_int)(double, char, int);
@@ -179,6 +180,7 @@ struct MtsEspSourceGlobal
     , SetMapStartKeyWithId(0)
     , SetRefKeyWithId(0)
     , SetSourceFlagsWithId(0)
+    , SetSourceBypassedWithId(0)
     , FilterNoteWithId(0)
     , SetNoteFilterWithId(0)
     , ClearNoteFilterWithId(0)
@@ -238,6 +240,7 @@ struct MtsEspSourceGlobal
     mts_void__schar_int SetMapStartKeyWithId;
     mts_void__schar_int SetRefKeyWithId;
     mts_void__int_int SetSourceFlagsWithId;
+    mts_bool__bool_int SetSourceBypassedWithId;
     mts_void__bool_char_schar_int FilterNoteWithId;
     mts_void__pConstInt32_int SetNoteFilterWithId;
     mts_void__int ClearNoteFilterWithId;
@@ -365,6 +368,7 @@ struct MtsEspSourceGlobal
         SetMapStartKeyWithId               = (mts_void__schar_int)              symbol("MTS_SetMapStartKeyWithId");
         SetRefKeyWithId                    = (mts_void__schar_int)              symbol("MTS_SetRefKeyWithId");
         SetSourceFlagsWithId               = (mts_void__int_int)                symbol("MTS_SetSourceFlagsWithId");
+        SetSourceBypassedWithId            = (mts_bool__bool_int)               symbol("MTS_SetSourceBypassedWithId");
         FilterNoteWithId                   = (mts_void__bool_char_schar_int)    symbol("MTS_FilterNoteWithId");
         SetNoteFilterWithId                = (mts_void__pConstInt32_int)        symbol("MTS_SetNoteFilterWithId");
         ClearNoteFilterWithId              = (mts_void__int)                    symbol("MTS_ClearNoteFilterWithId");
@@ -639,7 +643,7 @@ int MTS_GetClientNames(char names[][kMtsEspClientNameSize], int maxNames, int *n
 int MTS_GetClientChangeCount() { return global.GetClientChangeCount ? global.GetClientChangeCount() : MTS_GetNumClients(); }
 
 // sourceId == MTS_ESP_REGISTERED_WITH_SINGLE_SOURCE_LIB (i.e. -1, the default when omitted, see
-// MtsEspSource.h section 10) is not a real registered source id, so it always routes through the
+// MtsEspSource.h section 11) is not a real registered source id, so it always routes through the
 // no-id functions in the MTS-ESP dynamic library instead of the *WithId dylib symbols, regardless
 // of whether that library is actually an older single-source version.
 
@@ -724,6 +728,11 @@ void MTS_SetSourceFlags(int flags, int sourceId)
 {
     if (global.SetSourceFlagsWithId)
         global.SetSourceFlagsWithId(flags, sourceId);
+}
+
+bool MTS_SetSourceBypassed(bool bypassed, int sourceId)
+{
+    return global.SetSourceBypassedWithId ? global.SetSourceBypassedWithId(bypassed, sourceId) : false;
 }
 
 void MTS_FilterNote(bool doFilter, char midinote, signed char midichannel, int sourceId)

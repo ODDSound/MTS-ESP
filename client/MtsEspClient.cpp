@@ -205,6 +205,7 @@ struct MtsEspClientGlobal
     , GetMapStartKeyWithId(0)
     , GetRefKeyWithId(0)
     , GetSourceFlagsWithId(0)
+    , IsSourceBypassedWithId(0)
     , GetNotifyKeyForRetuningWithId(0)
     , handle(0)
     {
@@ -271,6 +272,7 @@ struct MtsEspClientGlobal
     mts_schar__int GetMapStartKeyWithId;
     mts_schar__int GetRefKeyWithId;
     mts_int__int GetSourceFlagsWithId;
+    mts_bool__int IsSourceBypassedWithId;
     mts_int__int GetNotifyKeyForRetuningWithId;
 
     // tuning tables
@@ -392,6 +394,7 @@ struct MtsEspClientGlobal
         GetMapStartKeyWithId                = (mts_schar__int)              symbol("MTS_GetMapStartKeyWithId");
         GetRefKeyWithId                     = (mts_schar__int)              symbol("MTS_GetRefKeyWithId");
         GetSourceFlagsWithId                = (mts_int__int)                symbol("MTS_GetSourceFlagsWithId");
+        IsSourceBypassedWithId              = (mts_bool__int)               symbol("MTS_IsSourceBypassedWithId");
         GetNotifyKeyForRetuningWithId       = (mts_int__int)                symbol("MTS_GetNotifyKeyForRetuningWithId");
         // clang-format on
     }
@@ -552,14 +555,22 @@ struct MTSClient
         return global.HasSourceWithId ? global.HasSourceWithId(id) : false;
     }
 
-    // The default source id can change identity at any moment so it's resolved on every call.
-    // A specific source's table address is stable for the process lifetime, so it's just a cached
-    // lookup.
+    // True if the source being followed is bypassed. Clients then get 12-TET from it.
+    inline bool sourceIsBypassed()
+    {
+        return hasSource() && global.IsSourceBypassedWithId && global.IsSourceBypassedWithId(boundSourceId());
+    }
+
+    // The default source id can change identity at any moment so it's resolved on every call, and
+    // the library's table for it holds 12-TET while it's bypassed. A specific source's table address
+    // is stable for the process lifetime, so it's just a cached lookup, which can't follow bypassing.
     inline const double *retuningTable() const
     {
         int id = boundSourceId();
         if (id == -1)
             return global.GetTuning ? global.GetTuning() : 0;
+        if (global.IsSourceBypassedWithId && global.IsSourceBypassedWithId(id))
+            return global.twelveTet;
         return global.source_esp_retuning[id];
     }
 
@@ -1479,6 +1490,7 @@ MTSClient* MTS_RegisterClient()                                                 
 void MTS_DeregisterClient(MTSClient *c)                                                 { delete c; }
 bool MTS_HasSource(MTSClient *c)                                                        { return c ? c->hasSource() : false; }
 bool MTS_HasMaster(MTSClient *c)                                                        { return MTS_HasSource(c); }
+bool MTS_SourceIsBypassed(MTSClient *c)                                                 { return c ? c->sourceIsBypassed() : false; }
 bool MTS_Client_ShouldUpdateLibrary()                                                   { return global.GetVersionNumber ? (global.GetVersionNumber() < MTS_ESP_LIB_VERSION_INT) : false; }
 
 bool MTS_ShouldFilterNote(MTSClient *c, char midinote, signed char midichannel)         { return c ? c->shouldFilterNote(midinote & 127, midichannel) : false; }

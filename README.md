@@ -21,7 +21,7 @@ Some other useful optional implementation suggestions include:
 
 * When a note-on message is received, a client can check to see if the note should be filtered out and ignored. This allows a source to define a keyboard map that includes unmapped keys.
 * Allow users the choice of applying retuning only at note-on, or continuously whilst notes are playing.
-* Display the MTS-ESP connection status on your UI.
+* Display the MTS-ESP connection status on your UI, including whether the source is bypassed. While its source is bypassed, a client gets 12-TET, not its local tuning table.
 * Give the client a name, so that a source can show the user which clients are following it.
 
 See the notes in `MtsEspClient.h` for a full list of required, recommended and and optional steps for implementation.
@@ -47,6 +47,8 @@ A source provides the tuning and keyboard mapping that connected clients adhere 
 MTS-ESP supports up to 16 simultaneous sources. A source registers with `MTS_RegisterSource()` and is assigned an id which it must store and connect back to when a host restores plug-in state, so that clients connect to the correct source when a DAW session loads. A source built with an earlier version of the API, or still using the deprecated `MTS_RegisterMaster()`, must be the only source, it can't be used alongside other sources.
 
 A source can list the clients following it with `MTS_GetClientNames()`, giving the names of clients that supply one and a count of the rest.
+
+When a source plug-in is bypassed, it can call `MTS_SetSourceBypassed()`. Clients then get 12-TET until it's un-bypassed, when they get its tuning back, so the source doesn't need to reset its tuning and set it again.
 
 See the notes in `MtsEspSource.h` for a detailed explanation of all features of the Source API.
 
@@ -117,7 +119,7 @@ Replace `libMTSClient.h` and `libMTSClient.cpp` with `MtsEspClient.h` and `MtsEs
 
 ### Sources
 
-A 1.x source keeps working unchanged, but must be the only source in a session. It can't register while any other source is active, and while it's registered no other source can. To use it alongside other sources, update it as follows, see sections 1, 2 and 9 of `MtsEspSource.h`:
+A 1.x source keeps working unchanged, but must be the only source in a session. It can't register while any other source is active, and while it's registered no other source can. To use it alongside other sources, update it as follows, see sections 1, 2 and 10 of `MtsEspSource.h`:
 
 * Replace `libMTSMaster.h` and `libMTSMaster.cpp` with `MtsEspSource.h` and `MtsEspSource.cpp`, and add the 'include' folder to your include path.
 * Replace `MTS_RegisterMaster()` and `MTS_DeregisterMaster()` with `MTS_RegisterSource()` and `MTS_DeregisterSource()`, and pass the returned id to every setter. The setters' id parameter defaults to -1 only so that 1.x code compiles.

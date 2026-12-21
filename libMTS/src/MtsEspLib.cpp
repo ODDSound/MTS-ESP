@@ -576,8 +576,9 @@ struct MtsEspProcess
     int count; // number of clients currently registered from this process
 };
 
-// Atomics in the shared data must work between processes and keep the layout of a plain int
+// Atomics in the shared data must work between processes and keep the layout of a plain int or bool
 static_assert(ATOMIC_INT_LOCK_FREE == 2 && sizeof(std::atomic<int>) == sizeof(int), "std::atomic<int> must be lock-free and int sized");
+static_assert(ATOMIC_BOOL_LOCK_FREE == 2 && sizeof(std::atomic<bool>) == sizeof(bool), "std::atomic<bool> must be lock-free and bool sized");
 
 // Number of clients which can be listed by a source. Clients beyond this are still counted in
 // MtsEspData::numClients, and are listed as unnamed clients of the default source.
@@ -616,6 +617,7 @@ struct MtsEspSourceData
     uint32_t ownerPid; // OS pid that claimed this slot, used only by deactivateStaleSlots()
     uint64_t ownerStartTime; // opaque, platform-specific start-time token for ownerPid, used to detect pid reuse, 0 = not recorded/unverifiable
     uint64_t ownerPidNamespace; // pid namespace ownerPid belongs to, 0 = none or unknown
+    std::atomic<bool> bypassed; // clients see a reset slot while set, see sourceToFollow()
 };
 
 // The shared data. Never constructed: it's shared memory mapped by MtsEspGlobal, or memory from
@@ -753,7 +755,7 @@ static void syncLegacyDefaultTable(MtsEspData *d)
         return;
     std::atomic_thread_fence(std::memory_order_seq_cst); // pairs with repairLegacyDefaultTables()
     int id = resolveDefaultSourceId(d);
-    if (id >= 0)
+    if (id >= 0 && !d->sources[id].bypassed)
     {
         memcpy(d->legacyTable, d->sources[id].table, 128 * sizeof(double));
         for (int c = 0; c < 16; c++)
@@ -767,24 +769,28 @@ static void syncLegacyDefaultTable(MtsEspData *d)
     }
 }
 
-// The setters below run on the process thread without the lock, so the default can change between
-// one checking it's the default and writing to the mirror. Without this, that write would leave the
-// mirror holding the wrong source's tuning until the new default next set one. The fences in here
-// and syncLegacyDefaultTable() mean that either this sees the new default and repairs the mirror,
-// or the sync's write lands after the setter's. Without them, a weakly ordered CPU can do neither.
-static inline void repairLegacyDefaultTables(MtsEspData *d, int sourceId)
+// The setters below run on the process thread without the lock, so the default can change, or the
+// source can be bypassed or un-bypassed, between one checking and writing to the mirror. Without
+// this, that write would leave the mirror holding the wrong tuning until the source next set one.
+// The fences in here and syncLegacyDefaultTable() mean that either this sees the change and repairs
+// the mirror, or the sync's write lands after the setter's. Without them, a weakly ordered CPU can
+// do neither. wasBypassed is the bypass state the setter saw.
+static inline void repairLegacyDefaultTables(MtsEspData *d, int sourceId, bool wasBypassed)
 {
     std::atomic_thread_fence(std::memory_order_seq_cst);
-    if (sourceId != resolveDefaultSourceId(d))
+    if (sourceId != resolveDefaultSourceId(d) || d->sources[sourceId].bypassed != wasBypassed)
         syncLegacyDefaultTable(d);
 }
 
+// The mirror holds 12-TET while the default source is bypassed, so these skip writing it then.
 static void syncLegacyDefaultNoteTunings(MtsEspData *d, int sourceId, const double *freqs)
 {
     if (sourceId == resolveDefaultSourceId(d))
     {
-        memcpy(d->legacyTable, freqs, 128 * sizeof(double));
-        repairLegacyDefaultTables(d, sourceId);
+        bool bypassed = d->sources[sourceId].bypassed;
+        if (!bypassed)
+            memcpy(d->legacyTable, freqs, 128 * sizeof(double));
+        repairLegacyDefaultTables(d, sourceId, bypassed);
     }
 }
 
@@ -792,8 +798,10 @@ static void syncLegacyDefaultNoteTuning(MtsEspData *d, int sourceId, char midino
 {
     if (sourceId == resolveDefaultSourceId(d))
     {
-        d->legacyTable[midinote & 127] = freq;
-        repairLegacyDefaultTables(d, sourceId);
+        bool bypassed = d->sources[sourceId].bypassed;
+        if (!bypassed)
+            d->legacyTable[midinote & 127] = freq;
+        repairLegacyDefaultTables(d, sourceId, bypassed);
     }
 }
 
@@ -801,8 +809,10 @@ static void syncLegacyDefaultMultiChannelNoteTunings(MtsEspData *d, int sourceId
 {
     if (sourceId == resolveDefaultSourceId(d))
     {
-        memcpy(d->legacyChannelTables[midichannel], freqs, 128 * sizeof(double));
-        repairLegacyDefaultTables(d, sourceId);
+        bool bypassed = d->sources[sourceId].bypassed;
+        if (!bypassed)
+            memcpy(d->legacyChannelTables[midichannel], freqs, 128 * sizeof(double));
+        repairLegacyDefaultTables(d, sourceId, bypassed);
     }
 }
 
@@ -810,8 +820,10 @@ static void syncLegacyDefaultMultiChannelNoteTuning(MtsEspData *d, int sourceId,
 {
     if (sourceId == resolveDefaultSourceId(d))
     {
-        d->legacyChannelTables[midichannel][midinote & 127] = freq;
-        repairLegacyDefaultTables(d, sourceId);
+        bool bypassed = d->sources[sourceId].bypassed;
+        if (!bypassed)
+            d->legacyChannelTables[midichannel][midinote & 127] = freq;
+        repairLegacyDefaultTables(d, sourceId, bypassed);
     }
 }
 
@@ -845,7 +857,31 @@ static void resetSourceSlot(MtsEspSourceData *s, int id)
         memcpy(s->channelTables[i], s->table, 128 * sizeof(double));
     for (int i = 0; i < 16; i++)
         memset(s->channelNoteFilters[i], 0, kMtsEspNoteFilterChannelSize * sizeof(int32_t));
+    s->bypassed = false;
     s->notifyKeyForRetuning++;
+}
+
+// What clients see of a bypassed source: a freshly reset slot. First called when the library loads,
+// see MtsEspGlobal(), so it's never built on the process thread.
+static const MtsEspSourceData *resetSourceState()
+{
+    struct State
+    {
+        State() { resetSourceSlot(&slot, 0); }
+        MtsEspSourceData slot;
+    };
+    static State state;
+    return &state.slot;
+}
+
+// Bumps a source's notify key after a setter changes its tuning, except while it's bypassed, when
+// clients see none of it. Un-bypassing bumps the key. The fence means that if this sees the source
+// still bypassed, the setter's change is visible to the un-bypass that bumps the key.
+static inline void tuningChanged(MtsEspSourceData &s)
+{
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    if (!s.bypassed)
+        s.notifyKeyForRetuning++;
 }
 
 // Claims a free (or specific) source slot. syncMirror can be false when several slots change
@@ -1044,6 +1080,7 @@ public:
     MtsEspGlobal()
     : islocal(false)
     {
+        resetSourceState(); // built now, not on the process thread when a client first needs it
         FILE *confFile = nullptr;
 #ifdef MTS_ESP_WIN
         WCHAR buffer[MAX_PATH];
@@ -1777,7 +1814,7 @@ void MTS_SetNoteTuningsWithId(const double *freqs, int sourceId)
     {
         memcpy(data->sources[sourceId].table, freqs, 128 * sizeof(double));
         syncLegacyDefaultNoteTunings(data, sourceId, freqs);
-        data->sources[sourceId].notifyKeyForRetuning++;
+        tuningChanged(data->sources[sourceId]);
     }
 }
 
@@ -1787,7 +1824,7 @@ void MTS_SetNoteTuningWithId(double freq, char midinote, int sourceId)
     {
         data->sources[sourceId].table[midinote & 127] = freq;
         syncLegacyDefaultNoteTuning(data, sourceId, midinote, freq);
-        data->sources[sourceId].notifyKeyForRetuning++;
+        tuningChanged(data->sources[sourceId]);
     }
 }
 
@@ -1802,7 +1839,7 @@ void MTS_SetPeriodRatioWithId(double periodRatio, int sourceId)
     if (validSourceSlot(sourceId))
     {
         data->sources[sourceId].periodRatio = periodRatio;
-        data->sources[sourceId].notifyKeyForRetuning++;
+        tuningChanged(data->sources[sourceId]);
     }
 }
 
@@ -1811,7 +1848,7 @@ void MTS_SetMapSizeWithId(signed char size, int sourceId)
     if (validSourceSlot(sourceId))
     {
         data->sources[sourceId].mapSize = size;
-        data->sources[sourceId].notifyKeyForRetuning++;
+        tuningChanged(data->sources[sourceId]);
     }
 }
 
@@ -1820,7 +1857,7 @@ void MTS_SetMapStartKeyWithId(signed char key, int sourceId)
     if (validSourceSlot(sourceId))
     {
         data->sources[sourceId].mapStartKey = key;
-        data->sources[sourceId].notifyKeyForRetuning++;
+        tuningChanged(data->sources[sourceId]);
     }
 }
 
@@ -1829,7 +1866,7 @@ void MTS_SetRefKeyWithId(signed char key, int sourceId)
     if (validSourceSlot(sourceId))
     {
         data->sources[sourceId].refKey = key;
-        data->sources[sourceId].notifyKeyForRetuning++;
+        tuningChanged(data->sources[sourceId]);
     }
 }
 
@@ -1890,7 +1927,7 @@ void MTS_SetMultiChannelWithId(bool set, signed char midichannel, int sourceId)
     const unsigned int mask = 1u << midichannel;
     uint16_t &channels = data->sources[sourceId].channelsInUse;
     channels = static_cast<uint16_t>(set ? channels | mask : channels & ~mask);
-    data->sources[sourceId].notifyKeyForRetuning++;
+    tuningChanged(data->sources[sourceId]);
 }
 
 void MTS_SetMultiChannelNoteTuningsWithId(const double *freqs, signed char midichannel, int sourceId)
@@ -1899,7 +1936,7 @@ void MTS_SetMultiChannelNoteTuningsWithId(const double *freqs, signed char midic
     {
         memcpy(data->sources[sourceId].channelTables[midichannel], freqs, 128 * sizeof(double));
         syncLegacyDefaultMultiChannelNoteTunings(data, sourceId, midichannel, freqs);
-        data->sources[sourceId].notifyKeyForRetuning++;
+        tuningChanged(data->sources[sourceId]);
     }
 }
 
@@ -1909,7 +1946,7 @@ void MTS_SetMultiChannelNoteTuningWithId(double freq, char midinote, signed char
     {
         data->sources[sourceId].channelTables[midichannel][midinote & 127] = freq;
         syncLegacyDefaultMultiChannelNoteTuning(data, sourceId, midichannel, midinote, freq);
-        data->sources[sourceId].notifyKeyForRetuning++;
+        tuningChanged(data->sources[sourceId]);
     }
 }
 
@@ -1996,6 +2033,27 @@ void MTS_FilterNoteMultiChannel(bool doFilter, char midinote, signed char midich
 void MTS_SetNoteFilterMultiChannel(const int32_t *filter, signed char midichannel)          { MTS_SetNoteFilterMultiChannelWithId(filter, midichannel, legacySourceId()); }
 void MTS_ClearNoteFilterMultiChannel(signed char midichannel)                               { MTS_ClearNoteFilterMultiChannelWithId(midichannel, legacySourceId()); }
 // clang-format on
+
+// Clients see a bypassed source as a reset slot, see sourceToFollow(), so the source needn't reset
+// its tuning and set it again. -1 means the legacy slot, as for the setters above. Returns false if
+// the slot isn't registered.
+bool MTS_SetSourceBypassedWithId(bool bypassed, int sourceId)
+{
+    if (sourceId == -1)
+        sourceId = legacySourceId();
+    if (!validSourceSlot(sourceId))
+        return false;
+    MtsEspSourceData &s = data->sources[sourceId];
+    if (s.bypassed.exchange(bypassed) != bypassed)
+    {
+        syncLegacyDefaultTable(data);
+        s.notifyKeyForRetuning++; // after the mirror, so a client seeing the new key sees its tuning
+    }
+    return true;
+}
+
+// Legacy MTS-ESP 1.x support. Bypasses the legacy source, and does nothing without one.
+void MTS_SetMasterBypassed(bool bypassed) { MTS_SetSourceBypassedWithId(bypassed, legacySourceId()); }
 
 // Client
 
@@ -2244,17 +2302,39 @@ const double *MTS_GetMultiChannelTuningTable(signed char midichannel)           
 // the current default source.
 
 // The slot a client getter reads, -1 meaning the current default source, or nullptr if there's
-// none. Called on the process thread, so never locks.
+// none. A bypassed source reads as a reset slot. Called on the process thread, so never locks.
 static const MtsEspSourceData *sourceToFollow(int sourceId)
+{
+    if (sourceId == -1)
+        sourceId = resolveDefaultSourceId(data);
+    if (!validSourceId(sourceId))
+        return nullptr;
+    return data->sources[sourceId].bypassed ? resetSourceState() : &data->sources[sourceId];
+}
+
+// The slot itself, even while bypassed. Clients cache the table addresses these give them when
+// they load, so they must stay the slot's own. A current client gives 12-TET itself while its
+// source is bypassed.
+static const MtsEspSourceData *sourceSlot(int sourceId)
 {
     if (sourceId == -1)
         sourceId = resolveDefaultSourceId(data);
     return validSourceId(sourceId) ? &data->sources[sourceId] : nullptr;
 }
 
+bool MTS_IsSourceBypassedWithId(int sourceId)
+{
+    if (sourceId == -1)
+        sourceId = resolveDefaultSourceId(data);
+    return validSourceSlot(sourceId) && data->sources[sourceId].bypassed;
+}
+
+// Legacy MTS-ESP 1.x support, reports the default source, which 1.x clients follow.
+bool MTS_MasterIsBypassed() { return MTS_IsSourceBypassedWithId(-1); }
+
 const double *MTS_GetTuningTableWithId(int sourceId)
 {
-    const MtsEspSourceData *s = sourceToFollow(sourceId);
+    const MtsEspSourceData *s = sourceSlot(sourceId);
     return s ? s->table : nullptr;
 }
 
@@ -2326,7 +2406,7 @@ bool MTS_UseMultiChannelTuningWithId(signed char midichannel, int sourceId)
 
 const double *MTS_GetMultiChannelTuningTableWithId(signed char midichannel, int sourceId)
 {
-    const MtsEspSourceData *s = sourceToFollow(sourceId);
+    const MtsEspSourceData *s = sourceSlot(sourceId);
     return s && !(midichannel & ~15) ? s->channelTables[midichannel] : nullptr; // no table for -1 or any other channel out of range
 }
 
@@ -2336,9 +2416,10 @@ bool MTS_ShouldFilterNoteMultiChannelWithId(char midinote, signed char midichann
     return s && !(midichannel & ~15 || midinote & ~127) && (s->channelNoteFilters[midichannel][midinote >> 5] & 1 << (midinote & 31)) != 0;
 }
 
+// Reads the real slot even while bypassed, as bypassing and un-bypassing bump its key.
 int MTS_GetNotifyKeyForRetuningWithId(int sourceId)
 {
-    const MtsEspSourceData *s = sourceToFollow(sourceId);
+    const MtsEspSourceData *s = sourceSlot(sourceId);
     return s ? s->notifyKeyForRetuning.load() : 0;
 }
 

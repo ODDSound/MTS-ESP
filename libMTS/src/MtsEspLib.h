@@ -69,6 +69,7 @@ MTS_ESP_EXPORT void WINAPI MTS_SetMultiChannelNoteTuningWithId(double freq, char
 MTS_ESP_EXPORT void WINAPI MTS_FilterNoteMultiChannelWithId(bool doFilter, char midinote, signed char midichannel, int sourceId);
 MTS_ESP_EXPORT void WINAPI MTS_SetNoteFilterMultiChannelWithId(const int32_t *filter, signed char midichannel, int sourceId);
 MTS_ESP_EXPORT void WINAPI MTS_ClearNoteFilterMultiChannelWithId(signed char midichannel, int sourceId);
+MTS_ESP_EXPORT bool WINAPI MTS_SetSourceBypassedWithId(bool bypassed, int sourceId);
 
 // Source legacy MTS-ESP 1.x support
 MTS_ESP_EXPORT bool WINAPI MTS_CanRegisterMaster();
@@ -90,7 +91,7 @@ MTS_ESP_EXPORT void WINAPI MTS_SetMultiChannelNoteTuning(double freq, char midin
 MTS_ESP_EXPORT void WINAPI MTS_FilterNoteMultiChannel(bool doFilter, char midinote, signed char midichannel);
 MTS_ESP_EXPORT void WINAPI MTS_SetNoteFilterMultiChannel(const int32_t *filter, signed char midichannel);
 MTS_ESP_EXPORT void WINAPI MTS_ClearNoteFilterMultiChannel(signed char midichannel);
-
+MTS_ESP_EXPORT void WINAPI MTS_SetMasterBypassed(bool bypassed);
 // Client
 MTS_ESP_EXPORT void WINAPI MTS_RegisterClient();
 MTS_ESP_EXPORT void WINAPI MTS_DeregisterClient();
@@ -117,6 +118,7 @@ MTS_ESP_EXPORT bool WINAPI MTS_UseMultiChannelTuning(signed char midichannel);
 MTS_ESP_EXPORT const double * WINAPI MTS_GetMultiChannelTuningTable(signed char midichannel);
 MTS_ESP_EXPORT bool WINAPI MTS_ShouldFilterNoteMultiChannel(char midinote, signed char midichannel);
 MTS_ESP_EXPORT int WINAPI MTS_GetNotifyKeyForRetuning();
+MTS_ESP_EXPORT bool WINAPI MTS_MasterIsBypassed();
 
 // Multi-source client getters, taking an explicit source id in range [0, 15], or -1 to resolve to
 // the current default source
@@ -132,5 +134,6 @@ MTS_ESP_EXPORT const double * WINAPI MTS_GetMultiChannelTuningTableWithId(signed
 MTS_ESP_EXPORT bool WINAPI MTS_ShouldFilterNoteMultiChannelWithId(char midinote, signed char midichannel, int sourceId);
 MTS_ESP_EXPORT int WINAPI MTS_GetNotifyKeyForRetuningWithId(int sourceId);
 MTS_ESP_EXPORT int WINAPI MTS_GetSourceFlagsWithId(int sourceId);
+MTS_ESP_EXPORT bool WINAPI MTS_IsSourceBypassedWithId(int sourceId);
 
 #endif /* MtsEspLib__H */

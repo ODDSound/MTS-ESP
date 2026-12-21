@@ -52,7 +52,7 @@ extern "C"
             MTS-ESP dynamic library is installed and a source is already in use.
         MTS_ESP_ERROR_LEGACY_SOURCE_ACTIVE: a source built with an older version of this API, or
             which hasn't been updated to support multiple sources, is in use. It must be the only
-            source (see section 10).
+            source (see section 11).
         MTS_ESP_ERROR_NOT_INITIALIZED: internal error, the library failed to initialize. Should
             not normally occur.
 
@@ -73,13 +73,13 @@ extern "C"
      than once, for example to share multiple tuning tables from a single instance. It must then
      save all its source ids and connect them all back in one call to
      MTS_RegisterSourcesWithSavedIds. These functions ensure clients correctly reconnect. See
-     section 9 for full example code for both cases.
+     section 10 for full example code for both cases.
 
      A host may set plug-in state when not loading a session, e.g. when duplicating a plug-in
      instance or using the host's own preset system. In this case a saved id may already be in use.
      A source which is registered stays connected with its assigned id, and one which isn't
      registers with a free id instead. There is no need to tell the user about this unless crash
-     detection is disabled (see section 9), which both functions take care of.
+     detection is disabled (see section 10), which both functions take care of.
 
      By default a client will automatically follow a "default" source. This is the lowest-numbered
      active source, unless a source is explicitly set as the default using:
@@ -231,7 +231,30 @@ extern "C"
      sounds one period higher, or one period lower on the next lowest channel.
 
 
-     9. IPC SUPPORT
+     9. BYPASS
+
+     When the plug-in is bypassed, call:
+
+        MTS_SetSourceBypassed(true, sourceId);
+
+     and when it's no longer bypassed:
+
+        MTS_SetSourceBypassed(false, sourceId);
+
+     While a source is bypassed, clients get the default 12-TET tuning and can show the user that
+     the source is bypassed. There is no need to reset the tuning on bypassing, or set it again on
+     un-bypassing, as clients get this source's tuning back when it's un-bypassed. Anything set while
+     bypassed is kept, so a source can keep setting tuning as normal.
+
+     The bypass state is cleared when the source registers, so set it again after registering
+     if the plug-in is bypassed, e.g. when the host sets the plug-in's state.
+
+     MTS_SetSourceBypassed returns false if the installed MTS-ESP library is an older 1.x verison
+     and doesn't support bypassing. To handle that case the source needs set 12-TET tuning on 
+     bypassing and update again on un-bypassing.
+
+
+     10. IPC SUPPORT
 
      By default MTS-ESP uses IPC (inter-process communication) for sharing tuning data, to allow
      for hosts which run plug-ins in different processes. MTS_HasIPC returns true if the
@@ -489,7 +512,7 @@ extern "C"
      above.
 
 
-     10. DEPRECATED MTS-ESP 1.X SUPPORT
+     11. DEPRECATED MTS-ESP 1.X SUPPORT
 
      MTS_CanRegisterMaster, MTS_RegisterMaster, MTS_DeregisterMaster and
      MTS_Master_ShouldUpdateLibrary are kept for compatibility with plug-ins built with earlier
@@ -528,11 +551,11 @@ extern "C"
     // source which isn't registered, as that's a registered id on an older single-source version of
     // the MTS-ESP dynamic library (MTS_ESP_REGISTERED_WITH_SINGLE_SOURCE_LIB). Returns true if the
     // user should be told about a problem, in which case *sourceIndex and *error are set for
-    // MTS_GetErrorMessage(*error, savedIds[*sourceIndex], ...).  See section 9 above for usage.
+    // MTS_GetErrorMessage(*error, savedIds[*sourceIndex], ...).  See section 10 above for usage.
     extern bool MTS_RegisterSourcesWithSavedIds(int count, const int *savedIds, int *assignedIds,
                                                 int *sourceIndex, int *error);
 
-    // The same for a plug-in which only ever registers one source, see section 9 above. savedId is
+    // The same for a plug-in which only ever registers one source, see section 10 above. savedId is
     // the source's saved id, or -1 if it has none. *assignedId is its current state as above, and
     // is updated in place. Returns true if the user should be told about a problem, in which case
     // *error is set for MTS_GetErrorMessage(*error, savedId, ...).
@@ -543,7 +566,7 @@ extern "C"
     // Output buffer size should be set to kMtsEspErrorMessageBufferSize. On return size is
     // set to the number of bytes written, including the terminating null byte, or 0 if nothing
     // written. The return value indicates whether the user should be offered the option to
-    // re-initialize the MTS-ESP library when the error message is displayed. See section 9 above
+    // re-initialize the MTS-ESP library when the error message is displayed. See section 10 above
     // for usage examples.
     extern bool MTS_GetErrorMessage(int errorCode, int savedSourceId, char *str, unsigned int *size);
 
@@ -577,7 +600,7 @@ extern "C"
     // Returns the id of the default source. With resolveDefault true, this is the source that
     // default-following clients currently follow, or -1 if none is active. With it false, this is
     // the source explicitly set with MTS_SetDefaultSource, or -1 if the default is automatic, which
-    // a plug-in uses to decide whether to save one of its own sources as the default (see section 9).
+    // a plug-in uses to decide whether to save one of its own sources as the default (see section 10).
     extern int MTS_Source_GetDefaultSourceId(bool resolveDefault = true);
 
     // Returns the number of sources currently registered. Doesn't lock or make system calls, so it
@@ -644,6 +667,12 @@ extern "C"
     // information about this source's tuning implementation: see section 6 above for usage.
     extern void MTS_SetSourceFlags(int flags, int sourceId);
 
+    // Tell clients this source is bypassed, or no longer bypassed. While bypassed, clients get
+    // the default 12-TET tuning, and get this source's tuning back when it's un-bypassed,
+    // including anything set in the meantime. Returns false if the library doesn't support
+    // bypassing, or sourceId isn't registered. See section 9 above for usage.
+    extern bool MTS_SetSourceBypassed(bool bypassed, int sourceId);
+
     // Instruct clients to filter midi notes e.g. because they are not mapped to any scale steps.
     // Range for midichannel argument is [0-15], or -1 to apply filtering to all channels.
     extern void MTS_FilterNote(bool doFilter, char midinote, signed char midichannel, int sourceId = -1);
@@ -679,7 +708,7 @@ extern "C"
 
     //----------------------------------------------------------------------------------------------
 
-    // Deprecated functions for MTS-ESP 1.x compatibility, see section 10 above.
+    // Deprecated functions for MTS-ESP 1.x compatibility, see section 11 above.
 
     extern bool MTS_CanRegisterMaster();
     extern void MTS_RegisterMaster();

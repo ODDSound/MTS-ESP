@@ -120,7 +120,7 @@ enum MtsEspErrorCode
     // sources, and another of this plug-in's sources is using it. Given by
     // MTS_RegisterSourcesWithSavedIds. A plug-in adding a source with MTS_RegisterSource should
     // use it in place of MTS_ESP_ERROR_SINGLE_SOURCE_LIB_UNAVAILABLE when one of its own sources
-    // has the id MTS_ESP_REGISTERED_WITH_SINGLE_SOURCE_LIB, see section 9 in the source API.
+    // has the id MTS_ESP_REGISTERED_WITH_SINGLE_SOURCE_LIB, see section 10 in the source API.
     MTS_ESP_ERROR_SINGLE_SOURCE_LIB_IN_USE_BY_PLUGIN = -9
 };
 
